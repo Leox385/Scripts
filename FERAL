@@ -1,0 +1,139 @@
+if _G.FeralWatcherStop then
+    pcall(_G.FeralWatcherStop)
+end
+
+local running = true
+
+_G.FeralWatcherStop = function()
+    running = false
+end
+
+local function readFloat(obj, offset)
+    local ok, value = pcall(function()
+        return memory_read("float", obj.Address + offset)
+    end)
+    if ok then return tonumber(value) end
+end
+
+local function getRect(obj)
+    if not obj then return nil end
+
+    local ok, position = pcall(function() return obj.AbsolutePosition end)
+    if not ok or not position then return nil end
+
+    local x = tonumber(position.X)
+    local y = tonumber(position.Y)
+    local w = readFloat(obj, 252)
+    local h = readFloat(obj, 256)
+
+    if not x or not y or not w or not h then return nil end
+    if w <= 0 or h <= 0 then return nil end
+
+    return x, y, w, h
+end
+
+local function getObjects()
+    local playerGui = game.Players.LocalPlayer:FindFirstChild("PlayerGui")
+    local gui   = playerGui and playerGui:FindFirstChild("FeralGrabV2")
+    local panel = gui and gui.Screen.Bar.Kick.Panel
+    local strip = panel and panel.Strip
+    local zone  = strip and strip.Zone
+
+    if not panel or not strip or not zone then return nil end
+
+    return panel,
+        strip,
+        zone.Lit,
+        zone.Sweet,
+        strip.Line,
+        panel.Clock
+end
+
+local function isActive(clock)
+    local ok, clockText = pcall(function() return tostring(clock.Text) end)
+    if not ok then return false end
+    local number = tonumber(string.match(clockText, "[%d%.]+"))
+    return number and number > 0
+end
+
+local function pressSpace()
+    pcall(function() keypress(32) end)
+    task.wait(0.01)
+    pcall(function() keyrelease(32) end)
+end
+
+task.spawn(function()
+    local wasActive    = false
+    local armed        = true
+    local previousLine = nil
+
+    while running do
+        local panel, strip, lit, sweet, movingLine, clock = getObjects()
+
+        if not panel or not strip or not lit or not sweet or not movingLine or not clock then
+            wasActive    = false
+            armed        = true
+            previousLine = nil
+            task.wait(0.05)
+
+        elseif not isActive(clock) then
+            wasActive    = false
+            armed        = true
+            previousLine = nil
+            task.wait(0.01)
+
+        else
+            if not wasActive then
+                armed        = true
+                previousLine = nil
+            end
+            wasActive = true
+
+            local greenX, _, greenW     = getRect(lit)
+            local perfectX, _, perfectW = getRect(sweet)
+            local lineX, _, lineW       = getRect(movingLine)
+
+            if greenX and greenW and perfectX and perfectW and lineX and lineW then
+                local lineCenter   = lineX + lineW / 2
+                local greenLeft    = greenX
+                local greenRight   = greenX + greenW
+                local perfectLeft  = perfectX
+                local perfectRight = perfectX + perfectW
+
+                local lineInsideBar = lineCenter >= greenLeft and lineCenter <= greenRight
+
+                local outside = lineCenter < perfectLeft - perfectW
+                             or lineCenter > perfectRight + perfectW
+
+                if not armed and outside then
+                    armed = true
+                end
+
+                local crossed = false
+                if lineInsideBar then
+                    if previousLine then
+                        crossed = math.min(previousLine, lineCenter) <= perfectRight
+                              and math.max(previousLine, lineCenter) >= perfectLeft
+                    else
+                        crossed = lineCenter >= perfectLeft and lineCenter <= perfectRight
+                    end
+                end
+
+                if armed and crossed and lineInsideBar then
+                    armed = false
+                    pressSpace()
+                end
+
+                if lineInsideBar then
+                    previousLine = lineCenter
+                else
+                    previousLine = nil
+                end
+            end
+
+            task.wait(0.001)
+        end
+    end
+end)
+
+print("RealOrCake loaded")
