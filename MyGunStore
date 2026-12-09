@@ -1,0 +1,133 @@
+local URL = "https://raw.githubusercontent.com/Leox385/Retro95-UI/main/Retro95.lua"
+local src
+if httpget then src = httpget(URL) else src = game:HttpGet(URL) end
+if type(src) ~= "string" or #src < 1000 then
+    warn("[Retro95] Could not download the library: " .. URL)
+    return
+end
+if src:sub(1, 1) == "<" then
+    warn("[Retro95] The URL returned a web page instead of code. Use the Raw link.")
+    return
+end
+loadstring(src)()
+
+local Retro = _G.Retro95
+if not Retro then
+    warn("[Retro95] Could not initialize the library")
+    return
+end
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ga = ReplicatedStorage:WaitForChild("GunAssembly")
+
+local weaponsByLevel = {
+    {id = "RifleThunder", name = "Thunder Rifle"},
+    {id = "RiflePatriot", name = "Patriot Rifle"},
+    {id = "RifleRanger", name = "Ranger Rifle"},
+    {id = "RifleBuzz", name = "Buzz Blaster"},
+    {id = "RifleDrum", name = "Drum Roller"},
+    {id = "SniperLongShot", name = "Long Shot"},
+    {id = "SniperBertha", name = "Big Bertha"},
+    {id = "SniperBoltBuddy", name = "Bolt Buddy"},
+    {id = "ShotgunPump", name = "Pump Pounder"},
+    {id = "ShotgunDouble", name = "Twin Trouble"},
+    {id = "LauncherBoom", name = "Boom Tube"},
+    {id = "PistolPopper", name = "Pocket Popper"},
+    {id = "PistolRevolver", name = "Six-Shot Sheriff"},
+    {id = "RifleLMG", name = "Heavy Hitter"},
+    {id = "RifleFlame", name = "Heat Wave"},
+    {id = "LauncherRPG", name = "Rocket Rumbler"},
+    {id = "ShotgunSawn", name = "Sawn Slugger"},
+    {id = "RifleRPK", name = "Rolling Thunder"},
+    {id = "RifleAKSU", name = "Thunder Cub"},
+    {id = "RifleVector", name = "Lightning Zapper"},
+    {id = "RifleFAMAS", name = "Triple Threat"},
+    {id = "RifleAUG", name = "Green Machine"},
+    {id = "PistolM1911", name = "Old Faithful"},
+    {id = "PistolAlien", name = "Alien Pistol [EVENT]"},
+}
+
+local weaponNames = {}
+local weaponById = {}
+for _, w in ipairs(weaponsByLevel) do
+    table.insert(weaponNames, w.name)
+    weaponById[w.name] = w.id
+end
+
+local selectedWeapon = weaponNames[1]
+local autoActive = false
+
+local win = Retro:CreateWindow({
+    Title = "My Gun Store Builder",
+    Author = "Matcha",
+    Theme = "Windows 98",
+    ToggleKey = "RightShift",
+    Size = { 540, 620 },
+    Status = "Ready",
+    SidebarStyle = "Tree",
+    MenuBar = true,
+})
+
+win:AddMenu("File", {
+    { Title = "Close UI", Shortcut = "RightShift", Callback = function() Retro:Destroy() end },
+})
+
+local arsenal = win:Section("Arsenal")
+local mainTab = arsenal:Tab({ Title = "Weapons", Icon = "target", Columns = 2 })
+
+mainTab:Section("Select Weapon")
+
+mainTab:Dropdown({
+    Title = "Weapon",
+    Options = weaponNames,
+    Default = weaponNames[1],
+    Callback = function(v)
+        selectedWeapon = v
+        win:SetStatus("Weapon: " .. v)
+    end,
+})
+
+mainTab:Section("Auto Build")
+
+mainTab:Toggle({
+    Title = "Automatic",
+    Default = false,
+    Callback = function(v)
+        autoActive = v
+        if v then
+            win:SetStatus("Auto ON: " .. selectedWeapon)
+            Retro:Notify({ Title = "Auto Build", Content = "Spamming " .. selectedWeapon, Type = "info", Duration = 2 })
+        else
+            win:SetStatus("Auto OFF")
+        end
+    end,
+})
+
+mainTab:Divider()
+mainTab:Section("Manual Build")
+
+for i, w in ipairs(weaponsByLevel) do
+    local isEvent = (i == #weaponsByLevel)
+    mainTab:Button({
+        Title = w.name,
+        Style = isEvent and "danger" or "primary",
+        Callback = function()
+            ga.GiveGun:FireServer(w.id)
+            win:SetStatus("Built: " .. w.name)
+        end,
+    })
+end
+
+task.spawn(function()
+    while true do
+        if autoActive then
+            local wid = weaponById[selectedWeapon]
+            if wid then
+                ga.GiveGun:FireServer(wid)
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+win:SetStatus("Ready")
