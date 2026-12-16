@@ -1,0 +1,92 @@
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local checkpoints = workspace:WaitForChild("Checkpoints")
+local finishes = workspace:WaitForChild("Finishes")
+
+local function getCourse(stage)
+    local best
+    for _, c in checkpoints:GetChildren() do
+        local n = tonumber(c.Name)
+        if n and n <= stage and (not best or best < n) then
+            best = n
+        end
+    end
+    return best
+end
+
+local maxStage = 0
+for _, c in checkpoints:GetChildren() do
+    local n = tonumber(c.Name)
+    if n and n > maxStage then
+        maxStage = n
+    end
+end
+
+local function place(hrp, x, y, z)
+    hrp.CFrame = CFrame.new(x, y, z)
+    hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+end
+
+_G.ShrinkStop = false
+
+task.spawn(function()
+    local stuck = 0
+    while _G.ShrinkStop ~= true do
+        local stage = lp:GetAttribute("SelectedStage")
+        if typeof(stage) ~= "number" then
+            task.wait(0.1)
+            continue
+        end
+        if stage >= maxStage then
+            break
+        end
+        local course = getCourse(stage)
+        local cp = course and checkpoints:FindFirstChild(tostring(course))
+        local fin = course and finishes:FindFirstChild(tostring(course))
+        if not (cp and fin) then
+            break
+        end
+        local char = lp.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and hum.Health > 0) then
+            task.wait(0.1)
+            continue
+        end
+        local cpp = cp.Position
+        if hrp.Position.Y < cpp.Y - math.max(30, cp.Size.Y) then
+            place(hrp, cpp.X, cpp.Y + 4, cpp.Z)
+            task.wait(0.1)
+            continue
+        end
+        if lp:GetAttribute("SelectedStage") ~= stage then
+            continue
+        end
+        local advanced = false
+        local t0 = tick()
+        while tick() - t0 < 1.2 do
+            if lp:GetAttribute("SelectedStage") ~= stage then
+                advanced = true
+                break
+            end
+            char = lp.Character
+            hrp = char and char:FindFirstChild("HumanoidRootPart")
+            hum = char and char:FindFirstChildOfClass("Humanoid")
+            if not (hrp and hum and hum.Health > 0) then
+                break
+            end
+            local fp = fin.Position
+            place(hrp, fp.X, fp.Y + 1.5, fp.Z)
+            task.wait(0.04)
+        end
+        if advanced then
+            stuck = 0
+            task.wait(0.2)
+        else
+            stuck = stuck + 1
+            if stuck >= 20 then
+                break
+            end
+        end
+    end
+end)
