@@ -1,11 +1,31 @@
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
-local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Mech"):FindFirstChild("Remotes")
-local ma = remotes:FindFirstChild("MechAction")
-local spawnR = remotes:FindFirstChild("Spawn")
-local mechs = workspace:FindFirstChild("Mechs") or workspace:FindFirstChild("Mech")
+local rs = game:GetService("ReplicatedStorage")
+local mf0 = rs:FindFirstChild("Mech")
+local remotes = mf0 and mf0:FindFirstChild("Remotes")
+local ma = remotes and remotes:FindFirstChild("MechAction")
+local spawnR = remotes and remotes:FindFirstChild("Spawn")
+local mechs = nil
 local toggleKey = Enum.KeyCode.T.Value
+
+local function resolveRemotes()
+    if ma and spawnR then return true end
+    local mf = rs:FindFirstChild("Mech")
+    local rm = mf and mf:FindFirstChild("Remotes")
+    if rm then
+        ma = ma or rm:FindFirstChild("MechAction")
+        spawnR = spawnR or rm:FindFirstChild("Spawn")
+    end
+    return ma ~= nil and spawnR ~= nil
+end
+
+local function getMechs()
+    if mechs == nil then
+        mechs = workspace:FindFirstChild("Mechs") or workspace:FindFirstChild("Mech")
+    end
+    return mechs
+end
 
 local UI_URL = "https://raw.githubusercontent.com/Leox385/Retro95-UI/main/Retro95.lua"
 local uiSrc
@@ -30,11 +50,12 @@ if type(_G.__MechKillerSaved) == "table" then
 end
 
 local function seatedMech()
-    if not mechs then return nil end
+    local list = getMechs()
+    if not list then return nil end
     local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return nil end
     local best, bd = nil, 1e9
-    for _, m in ipairs(mechs:GetChildren()) do
+    for _, m in ipairs(list:GetChildren()) do
         if m:GetAttribute("Pilot") == lp.UserId then
             local seat = m:FindFirstChild("PilotSeat")
             if seat then
@@ -79,8 +100,9 @@ end
 
 local function nearestEnemy(pos)
     local best, bd = nil, 1e9
-    if not mechs then return nil, bd end
-    for _, m in ipairs(mechs:GetChildren()) do
+    local list = getMechs()
+    if not list then return nil, bd end
+    for _, m in ipairs(list:GetChildren()) do
         if isLiveEnemy(m) then
             local pel = m:FindFirstChild("Pelvis")
             if pel then
@@ -212,13 +234,15 @@ end)
 task.spawn(function()
     while true do
         if _G.__MechKillerGen ~= gen then break end
-        local keyDown = UIS:IsKeyDown(toggleKey) or iskeypressed(toggleKey)
+        local keyDown = UIS:IsKeyDown(toggleKey) or (iskeypressed and iskeypressed(toggleKey))
         if keyDown and not prevKey then
             killToggle:Set(not killToggle:Get())
         end
         prevKey = keyDown
         if not active then
             task.wait(0.1)
+        elseif not resolveRemotes() then
+            task.wait(0.5)
         else
             local mine = seatedMech()
             if not mine or armless(mine) then
