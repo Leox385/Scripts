@@ -1,0 +1,309 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Mech"):FindFirstChild("Remotes")
+local ma = remotes:FindFirstChild("MechAction")
+local spawnR = remotes:FindFirstChild("Spawn")
+local mechs = workspace:FindFirstChild("Mechs") or workspace:FindFirstChild("Mech")
+local toggleKey = Enum.KeyCode.T.Value
+
+local UI_URL = "https://raw.githubusercontent.com/Leox385/Retro95-UI/main/Retro95.lua"
+local uiSrc
+if httpget then uiSrc = httpget(UI_URL) else uiSrc = game:HttpGet(UI_URL) end
+local Retro
+if type(uiSrc) == "string" and #uiSrc > 1000 then
+    local uiFn = loadstring(uiSrc)
+    if uiFn then pcall(uiFn) end
+    Retro = _G.Retro95
+end
+if not Retro then
+    return
+end
+
+local gen = (_G.__MechKillerGen or 0) + 1
+_G.__MechKillerGen = gen
+
+if type(_G.__MechKillerSaved) == "table" then
+    for _, e in pairs(_G.__MechKillerSaved) do
+        pcall(function() e.part.CanCollide = e.orig end)
+    end
+end
+
+local function seatedMech()
+    if not mechs then return nil end
+    local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local best, bd = nil, 1e9
+    for _, m in ipairs(mechs:GetChildren()) do
+        if m:GetAttribute("Pilot") == lp.UserId then
+            local seat = m:FindFirstChild("PilotSeat")
+            if seat then
+                local d = (seat.Position - hrp.Position).Magnitude
+                if d < bd then bd = d; best = m end
+            end
+        end
+    end
+    if bd < 3 then return best end
+    return nil
+end
+
+local function playerByUserId(uid)
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.UserId == uid then return p end
+    end
+    return nil
+end
+
+local function isAlly(p)
+    local myTeam = lp:GetAttribute("Team")
+    if myTeam == nil then return false end
+    local t = p:GetAttribute("Team")
+    return t ~= nil and t == myTeam
+end
+
+local function isLiveEnemy(m)
+    if m == nil then return false end
+    local pil = m:GetAttribute("Pilot")
+    if pil == nil or pil == lp.UserId then return false end
+    if (m:GetAttribute("CabinHP") or 0) <= 0 then return false end
+    local seat = m:FindFirstChild("PilotSeat")
+    if not seat then return false end
+    if not m:FindFirstChild("Pelvis") then return false end
+    local p = playerByUserId(pil)
+    if not p then return false end
+    if isAlly(p) then return false end
+    local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    return (seat.Position - hrp.Position).Magnitude <= 6
+end
+
+local function nearestEnemy(pos)
+    local best, bd = nil, 1e9
+    if not mechs then return nil, bd end
+    for _, m in ipairs(mechs:GetChildren()) do
+        if isLiveEnemy(m) then
+            local pel = m:FindFirstChild("Pelvis")
+            if pel then
+                local d = (pel.Position - pos).Magnitude
+                if d < bd then bd = d; best = m end
+            end
+        end
+    end
+    return best, bd
+end
+
+local function targetPart(m)
+    return m:FindFirstChild("Glass") or m:FindFirstChild("Cabin") or m:FindFirstChild("Pelvis")
+end
+
+local lastSide = "R"
+local function sideRank(m, s)
+    if m:GetAttribute("ArmLost" .. s) then return 0 end
+    if m:GetAttribute("HandLost" .. s) then return 1 end
+    return 2
+end
+local function pickSide(m)
+    local first = lastSide == "R" and "L" or "R"
+    if sideRank(m, first) >= sideRank(m, lastSide) then
+        lastSide = first
+    end
+    return lastSide
+end
+
+local function armless(m)
+    return sideRank(m, "R") < 2 and sideRank(m, "L") < 2
+end
+
+local active = false
+local noclipOn = false
+local noclipSaved = {}
+_G.__MechKillerSaved = noclipSaved
+local prevKey = false
+local lastRespawn = 0
+local lastPick = 0
+local victim = nil
+local rayP = RaycastParams.new()
+rayP.FilterType = Enum.RaycastFilterType.Exclude
+rayP.IgnoreWater = true
+
+local win = Retro:CreateWindow({
+    Title = "MechKiller",
+    Author = "Leox385",
+    Theme = "Windows 98",
+    ToggleKey = "F10",
+    Size = { 520, 420 },
+    Status = "Ready",
+})
+win:Watermark({ Title = "MechKiller" })
+
+local main = win:Section("Combat"):Tab("Main")
+main:Section("Automation")
+local killToggle
+killToggle = main:Toggle({
+    Title = "Auto Kill",
+    Default = false,
+    Flag = "autokill",
+    Description = "Chase the nearest enemy and punch it down (key: T)",
+    Callback = function(v)
+        active = v
+        if not v then
+            local mine = seatedMech()
+            local mp = mine and mine:FindFirstChild("Pelvis")
+            if mp then pcall(function() mp.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end) end
+            victim = nil
+        end
+    end,
+})
+main:Toggle({
+    Title = "Noclip",
+    Default = false,
+    Flag = "noclip",
+    Description = "Pass through walls with your mech and your character",
+    Callback = function(v)
+        noclipOn = v
+        if not v then
+            for _, e in pairs(noclipSaved) do
+                pcall(function() e.part.CanCollide = e.orig end)
+            end
+            for k in pairs(noclipSaved) do noclipSaved[k] = nil end
+        end
+    end,
+})
+main:Divider()
+main:Paragraph("T toggles Auto Kill. F10 shows or hides this window. Noclip works while seated in your mech and on foot.")
+
+local function isBodyPart(c)
+    return c == "Part" or c == "MeshPart" or c == "WedgePart" or c == "CornerWedgePart" or c == "TrussPart"
+end
+
+local function flipPart(d)
+    if d.CanCollide then
+        local addr = d.Address
+        if addr ~= nil and not noclipSaved[addr] then
+            noclipSaved[addr] = { part = d, orig = true }
+        end
+        pcall(function() d.CanCollide = false end)
+    end
+end
+
+task.spawn(function()
+    while true do
+        if _G.__MechKillerGen ~= gen then break end
+        if noclipOn then
+            local chr = lp.Character
+            if chr then
+                for _, d in ipairs(chr:GetDescendants()) do
+                    if isBodyPart(d.ClassName) then flipPart(d) end
+                end
+            end
+            local mine = seatedMech()
+            if mine then
+                for _, d in ipairs(mine:GetDescendants()) do
+                    if isBodyPart(d.ClassName) then flipPart(d) end
+                end
+            end
+            task.wait(0.12)
+        else
+            task.wait(0.25)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if _G.__MechKillerGen ~= gen then break end
+        local keyDown = UIS:IsKeyDown(toggleKey) or iskeypressed(toggleKey)
+        if keyDown and not prevKey then
+            killToggle:Set(not killToggle:Get())
+        end
+        prevKey = keyDown
+        if not active then
+            task.wait(0.1)
+        else
+            local mine = seatedMech()
+            if not mine or armless(mine) then
+                if mine then
+                    local pel = mine:FindFirstChild("Pelvis")
+                    if pel then pcall(function() pel.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end) end
+                end
+                victim = nil
+                if os.clock() - lastRespawn > 1.2 then
+                    lastRespawn = os.clock()
+                    spawnR:FireServer("respawn")
+                end
+                task.wait(0.2)
+            else
+                local mp = mine:FindFirstChild("Pelvis")
+                local myHp = mine:GetAttribute("CabinHP") or 0
+                if not mp or myHp <= 0 then
+                    task.wait(0.2)
+                else
+                    local now = os.clock()
+                    if victim ~= nil and not isLiveEnemy(victim) then
+                        victim = nil
+                        lastPick = 0
+                    end
+                    if victim == nil or now - lastPick > 0.8 then
+                        lastPick = now
+                        local nb, nd = nearestEnemy(mp.Position)
+                        if nb then
+                            if victim == nil then
+                                victim = nb
+                            else
+                                local vp = victim:FindFirstChild("Pelvis")
+                                if not vp or nd < (vp.Position - mp.Position).Magnitude - 10 then
+                                    victim = nb
+                                end
+                            end
+                        else
+                            victim = nil
+                        end
+                    end
+                    local vp = victim and victim:FindFirstChild("Pelvis")
+                    if not vp then
+                        task.wait(0.3)
+                    else
+                        local dp = vp.Position - mp.Position
+                        local dist = dp.Magnitude
+                        if dist > 13 then
+                            local speed = 110
+                            if dist > 45 then speed = 160 elseif dist > 25 then speed = 130 end
+                            local flat = Vector3.new(dp.X, 0, dp.Z)
+                            local h = flat.Magnitude
+                            local hv = Vector3.new(0, 0, 0)
+                            if h > 0.5 then hv = flat / h * math.min(speed, h * 8) end
+                            local vy = math.clamp(dp.Y * 3, -70, 80) + 45
+                            rayP.FilterDescendantsInstances = { mine }
+                            local down = workspace:Raycast(mp.Position, Vector3.new(0, -60, 0), rayP)
+                            if down then
+                                local clear = mp.Position.Y - down.Position.Y
+                                if clear < 6 then
+                                    local up = 50 + (6 - clear) * 15
+                                    if up > vy then vy = up end
+                                end
+                            else
+                                local upHit = workspace:Raycast(mp.Position, Vector3.new(0, 220, 0), rayP)
+                                if upHit and upHit.Position.Y < vp.Position.Y then
+                                    if vy < 110 then vy = 110 end
+                                end
+                            end
+                            mp.AssemblyLinearVelocity = Vector3.new(hv.X, vy, hv.Z)
+                            task.wait(0.08)
+                        else
+                            local side = pickSide(mine)
+                            mp.AssemblyLinearVelocity = Vector3.new(0, math.clamp(dp.Y * 3, -40, 60) + 40, 0)
+                            ma:FireServer("swing", side, "straight")
+                            task.wait(0.08)
+                            local part = targetPart(victim)
+                            local vp2 = victim:FindFirstChild("Pelvis")
+                            if part and vp2 then
+                                ma:FireServer("punch", side, part, part.Position, "straight")
+                            end
+                            task.wait(0.22)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
