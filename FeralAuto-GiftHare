@@ -1,0 +1,212 @@
+if _G.FeralMiceStop then
+    pcall(_G.FeralMiceStop)
+end
+
+local running = true
+local holdingW = false
+
+local function setHoldW(state)
+    if state == holdingW then return end
+    holdingW = state
+    if state then
+        pcall(function() keypress(0x57) end) -- 0x57 = tecla W
+    else
+        pcall(function() keyrelease(0x57) end)
+    end
+end
+
+_G.FeralMiceStop = function()
+    running = false
+    setHoldW(false)
+end
+
+local MAX_RANGE      = 100
+local DISTANCE       = 1.2
+local HEIGHT         = 0
+local FLIP           = false
+
+local SMOOTH         = 14
+local MAX_SPEED      = 120
+local SNAP_DIST      = 3
+
+local W_HOLD_TIME    = 2.0   -- segundos que mantiene presionada W
+local W_PAUSE_TIME   = 0.15  -- pausa breve antes de volver a presionarla
+local CLICK_INTERVAL = 0.08  -- cada cuánto hace click automático
+local SCAN_INTERVAL  = 0.5   -- cada cuánto busca objetivo cuando no tiene uno
+local LOOP_WAIT      = 0.01  -- pausa entre actualizaciones de movimiento
+local MAX_ERRORS     = 25    -- si falla tantas veces seguidas, se detiene solo
+
+local function scanTargets()
+    local list = {}
+    local mice = workspace:FindFirstChild("FeralMice")
+    if not mice then return list end
+
+    for _, inst in ipairs(mice:GetChildren()) do
+        if inst.Name == "GiftHare" then
+            table.insert(list, inst)
+        end
+    end
+
+    if #list == 0 then
+        for _, inst in ipairs(mice:GetDescendants()) do
+            if inst.Name == "GiftHare" then
+                table.insert(list, inst)
+            end
+        end
+    end
+
+    return list
+end
+
+local function getPivot(target)
+    local ok, pivot = pcall(function() return target:GetPivot() end)
+    if ok and pivot then return pivot end
+
+    local ok2, part = pcall(function()
+        return target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart")
+    end)
+    if ok2 and part then
+        local ok3, cf = pcall(function() return part.CFrame end)
+        if ok3 and cf then return cf end
+    end
+end
+
+local function isAlive(target)
+    local ok, parent = pcall(function() return target.Parent end)
+    return ok and parent ~= nil
+end
+
+local function getNearest(list, fromPos)
+    local best, bestDist = nil, MAX_RANGE
+
+    for _, target in ipairs(list) do
+        local pivot = getPivot(target)
+        if pivot then
+            local ok, dist = pcall(function()
+                return (pivot.Position - fromPos).Magnitude
+            end)
+            if ok and dist and dist <= bestDist then
+                best, bestDist = target, dist
+            end
+        end
+    end
+
+    return best
+end
+
+local locked    = nil
+local lastScan  = 0
+local lastClick = 0
+local wStateAt  = 0
+local lastTick  = tick()
+local errCount  = 0
+
+local function step()
+    local players = game:GetService("Players")
+    local char = players.LocalPlayer and players.LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+
+    local now = tick()
+    local dt  = math.min(math.max(now - lastTick, 0.001), 0.1)
+    lastTick  = now
+
+    if not root then
+        locked = nil
+        setHoldW(false)
+        return 0.2
+    end
+
+    if locked and not isAlive(locked) then
+        locked = nil
+        setHoldW(false)
+    end
+
+    if not locked then
+        setHoldW(false)
+        if now - lastScan >= SCAN_INTERVAL then
+            lastScan = now
+            local myPos = root.Position
+            if myPos then
+                locked = getNearest(scanTargets(), myPos)
+                if locked then
+                    wStateAt = now
+                    setHoldW(true)
+                end
+            end
+        end
+        return 0.1
+    end
+
+    local pivot  = getPivot(locked)
+    local curCf  = root:GetPivot()
+
+    if not pivot or not curCf then
+        locked = nil
+        setHoldW(false)
+        return 0.1
+    end
+
+    local look = pivot.LookVector
+    if FLIP then look = look * -1 end
+
+    local goal   = pivot.Position - look * DISTANCE + Vector3.new(0, HEIGHT, 0)
+    local yaw    = math.atan2(-look.X, -look.Z)
+    local curPos = curCf.Position
+    local delta  = goal - curPos
+    local dist   = delta.Magnitude
+
+    local newPos
+    if dist <= SNAP_DIST or dist < 0.05 then
+        newPos = goal
+    else
+        local alpha = 1 - math.exp(-SMOOTH * dt)
+        local move  = math.min(dist * alpha, MAX_SPEED * dt)
+        newPos = curPos + delta * (move / dist)
+    end
+
+    root:PivotTo(CFrame.new(newPos.X, newPos.Y, newPos.Z) * CFrame.Angles(0, yaw, 0))
+
+    -- Bucle: mantener W por W_HOLD_TIME, soltar por W_PAUSE_TIME y repetir
+    if holdingW then
+        if now - wStateAt >= W_HOLD_TIME then
+            setHoldW(false)
+            wStateAt = now
+        end
+    else
+        if now - wStateAt >= W_PAUSE_TIME then
+            setHoldW(true)
+            wStateAt = now
+        end
+    end
+
+    -- Click automático sin mover el mouse ni afectar la cámara
+    if now - lastClick >= CLICK_INTERVAL then
+        lastClick = now
+        pcall(function() mouse1click() end)
+    end
+
+    return LOOP_WAIT
+end
+
+task.spawn(function()
+    while running do
+        local ok, waitTime = pcall(step)
+
+        if ok then
+            errCount = 0
+            task.wait(waitTime or LOOP_WAIT)
+        else
+            errCount = errCount + 1
+            locked = nil
+            setHoldW(false)
+            if errCount >= MAX_ERRORS thenw
+                running = false
+            else
+                task.wait(0.2)
+            end
+        end
+    end
+    setHoldW(false)
+end)
+
+print("RealOrCake Loaded")
