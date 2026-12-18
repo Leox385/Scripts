@@ -34,7 +34,7 @@ local W_PAUSE_TIME   = 0.15
 local CLICK_INTERVAL = 0.08 
 local SCAN_INTERVAL  = 0.5   
 local LOOP_WAIT      = 0.01  
-local MAX_ERRORS     = 25   
+local MAX_ERRORS     = 25    
 
 local function scanTargets()
     local list = {}
@@ -166,6 +166,7 @@ local function step()
 
     root:PivotTo(CFrame.new(newPos.X, newPos.Y, newPos.Z) * CFrame.Angles(0, yaw, 0))
 
+    
     if holdingW then
         if now - wStateAt >= W_HOLD_TIME then
             setHoldW(false)
@@ -178,6 +179,7 @@ local function step()
         end
     end
 
+    
     if now - lastClick >= CLICK_INTERVAL then
         lastClick = now
         pcall(function() mouse1click() end)
@@ -197,7 +199,7 @@ task.spawn(function()
             errCount = errCount + 1
             locked = nil
             setHoldW(false)
-            if errCount >= MAX_ERRORS thenw
+            if errCount >= MAX_ERRORS then
                 running = false
             else
                 task.wait(0.2)
